@@ -1,0 +1,61 @@
+services:
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${PG_USER:-news}
+      POSTGRES_PASSWORD: ${PG_PASSWORD:-news_password}
+      POSTGRES_DB: ${PG_DB:-news}
+    ports:
+      - "5432:5432"
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+      - ./examples/naver_news/schema.sql:/docker-entrypoint-initdb.d/01_schema.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${PG_USER:-news} -d ${PG_DB:-news}"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+  producer:
+    build: .
+    restart: unless-stopped
+    command: ["python", "-m", "examples.naver_news.run_producer"]
+    env_file: .env
+    depends_on:
+      redis:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+
+  worker:
+    build: .
+    restart: unless-stopped
+    command: ["python", "-m", "examples.naver_news.run_worker"]
+    env_file: .env
+    depends_on:
+      redis:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+    # Scale this service to add throughput:  docker compose up -d --scale worker=4
+    deploy:
+      replicas: 2
+
+volumes:
+  redis_data:
+  pg_data:
